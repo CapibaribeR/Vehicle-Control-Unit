@@ -24,6 +24,8 @@ if (chanel == 6){       //select steering channel
     HAL_ADC_Start(hadc);                     			// Start ADC
     HAL_ADC_PollForConversion(hadc, HAL_MAX_DELAY);     // Wait for conversion (timeout in ms)
 	Adc_input = HAL_ADC_GetValue(hadc);   				// Read converted value
+    HAL_ADC_Stop(hadc);                     			// Start ADC
+
 
 
 	return Adc_input;
@@ -64,9 +66,11 @@ void Brake_light(float bse_percent){
 bool CheckPlausibilityBrakePedal(float apps1_percent, float apps2_percent, float bse_percent, uint8_t *is_bppc_implausible) {
 
 	if((*is_bppc_implausible == 0) && (apps1_percent > 25.0 || apps2_percent > 25.0) && (bse_percent > 10.0)){
+
 		*is_bppc_implausible = 1; // Implausibility confirmed
 	}
 	if ((*is_bppc_implausible == 1) && (apps1_percent < 5.0 && apps2_percent < 5.0)){
+
 		 *is_bppc_implausible = 0; // Implausibility resolved
 	 }
 	 if (*is_bppc_implausible == 1){
@@ -133,15 +137,15 @@ bool CheckImplausibilityAPPS(float value1, float value2, uint8_t *is_apps_implau
 
 void Fault_Handler (bool apps1_out_of_range, bool apps2_out_of_range, bool bse_out_of_range, bool ImplausibilityAPPS, bool PlausibilityBrakePedal, float *apps1_percentage){
 
-       if (apps1_out_of_range || apps2_out_of_range || ImplausibilityAPPS){
+      if (apps1_out_of_range || apps2_out_of_range || ImplausibilityAPPS){
 
 		 		   *apps1_percentage = 0;                    //cut engine throttle
-		 	      HAL_GPIO_WritePin(GPIOF, GPIO_PIN_3,1);	 //turn fault led apps
+		 	      HAL_GPIO_WritePin(GPIOF, GPIO_PIN_3,GPIO_PIN_SET);	 //turn fault led apps
 
 		 		     }
 
 		 	   else{
-		 		  HAL_GPIO_WritePin(GPIOF, GPIO_PIN_3,0);
+		 		  HAL_GPIO_WritePin(GPIOF, GPIO_PIN_3,GPIO_PIN_RESET);
 		 	   }
 
 
@@ -149,12 +153,12 @@ void Fault_Handler (bool apps1_out_of_range, bool apps2_out_of_range, bool bse_o
 	   if (bse_out_of_range || !PlausibilityBrakePedal ){
 
 		 		   *apps1_percentage = 0;                    //cut engine throttle
-		 		  HAL_GPIO_WritePin(GPIOG, GPIO_PIN_12,1);	 //turn fault led bse
+		 		  HAL_GPIO_WritePin(GPIOG, GPIO_PIN_12,GPIO_PIN_SET);	 //turn fault led bse
 
 	    }
 
 		 	   else{
-		 		  HAL_GPIO_WritePin(GPIOG, GPIO_PIN_12,0);
+		 		  HAL_GPIO_WritePin(GPIOG, GPIO_PIN_12,GPIO_PIN_RESET);
 		 	   }
 
 

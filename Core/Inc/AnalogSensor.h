@@ -21,7 +21,6 @@ bool CheckOutOfRange(uint16_t value,uint16_t MIN_INPUT, uint16_t MAX_INPUT, uint
 bool CheckImplausibilityAPPS(float value1, float value2, uint8_t *is_apps_implausible, uint32_t *apps_implausibility_time, uint32_t *ms_counter);
 void Fault_Handler (bool apps1_out_of_range, bool apps2_out_of_range, bool bse_out_of_range, bool ImplausibilityAPPS, bool PlausibilityBrakePedal, float *apps1_percentage);
 
-
 //float ReadSteering(ADC_HandleTypeDef *hadc);
 //void Differential_RPM(uint16_t *RPM_ref, float Ack_rad);
 

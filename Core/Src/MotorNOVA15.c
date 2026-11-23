@@ -12,7 +12,7 @@
 
 
 
-void CAN_Motor_Setup(FDCAN_TxHeaderTypeDef *TxHeader){
+void CAN_Setup(FDCAN_TxHeaderTypeDef *TxHeader){
 
 	TxHeader->IdType = FDCAN_STANDARD_ID;					//
 	TxHeader->TxFrameType = FDCAN_DATA_FRAME;				//
@@ -24,30 +24,6 @@ void CAN_Motor_Setup(FDCAN_TxHeaderTypeDef *TxHeader){
 	TxHeader->MessageMarker = 0;							//
 }
 
-void CAN_General_Setup(FDCAN_TxHeaderTypeDef *TxHeader){
-
-	TxHeader->IdType = FDCAN_STANDARD_ID;					//
-	TxHeader->TxFrameType = FDCAN_DATA_FRAME;				//
-	TxHeader->DataLength = FDCAN_DLC_BYTES_8;				//
-	TxHeader->ErrorStateIndicator = FDCAN_ESI_ACTIVE;		//
-	TxHeader->BitRateSwitch = FDCAN_BRS_OFF;				//
-	TxHeader->FDFormat = FDCAN_CLASSIC_CAN;				// CAN 2.0 [Classic CAN]
-	TxHeader->TxEventFifoControl = FDCAN_NO_TX_EVENTS;		//
-	TxHeader->MessageMarker = 0;							//
-}
-
-void CAN_DIff_Setup(FDCAN_TxHeaderTypeDef *TxHeader){
-
-	TxHeader->Identifier = 0x334;
-	TxHeader->IdType = FDCAN_STANDARD_ID;					//
-	TxHeader->TxFrameType = FDCAN_DATA_FRAME;				//
-	TxHeader->DataLength = FDCAN_DLC_BYTES_8;				//
-	TxHeader->ErrorStateIndicator = FDCAN_ESI_ACTIVE;		//
-	TxHeader->BitRateSwitch = FDCAN_BRS_OFF;				//
-	TxHeader->FDFormat = FDCAN_CLASSIC_CAN;				// CAN 2.0 [Classic CAN]
-	TxHeader->TxEventFifoControl = FDCAN_NO_TX_EVENTS;		//
-	TxHeader->MessageMarker = 0;							//
-}
 
 
 // Send Duty Cycle to the motor
@@ -97,7 +73,7 @@ void Send_to_Controller(FDCAN_HandleTypeDef *hfdcan,
 
 
 		HAL_GPIO_WritePin(GPIOE, GPIO_PIN_1, 0); // Yellow LED
-		HAL_Delay(1);
+		//HAL_Delay(1);
 	}
 
 }
@@ -105,7 +81,7 @@ void Send_to_Controller(FDCAN_HandleTypeDef *hfdcan,
 
 
 
-void LogCANMotor(uint8_t *RxData, uint16_t *Motor_Data, uint16_t *Raw_MotorData){
+void LogCANMotor(uint8_t *RxData, uint16_t *Motor_Data){
 
     //Aux variables
     uint16_t Voltage_Hb  = 0;    // Voltage High byte
@@ -131,63 +107,26 @@ void LogCANMotor(uint8_t *RxData, uint16_t *Motor_Data, uint16_t *Raw_MotorData)
     Motor_Data[6] = RxData[7];
 
 
-
-            Raw_MotorData [0]= RxData[0];
-            Raw_MotorData [1]= RxData[1];
-            Raw_MotorData [2]= RxData[2];
-            Raw_MotorData [3]= RxData[3];
-            Raw_MotorData [4]= RxData[4];
-            Raw_MotorData [5]= RxData[5];
-            Raw_MotorData [6]= RxData[6];
-            Raw_MotorData [7]= RxData[7];
+}
 
 
+void LogCANBMS(uint8_t *RxData, uint16_t *BMS_Data){
 
+	 BMS_Data[0]          =    (RxData[0] / 2);
 
+     float raw_low_cell_voltage =    (RxData[3]<< 8) | RxData[4];
+     BMS_Data[1]        =    raw_low_cell_voltage / 10000.0f;
+
+     float raw_avg_cell_voltage =    (RxData[5]<< 8) | RxData[6];
+     BMS_Data[2]           =    raw_avg_cell_voltage / 10000.0f;
 
 }
 
-void General_CAN_send (FDCAN_HandleTypeDef *hfdcan, FDCAN_TxHeaderTypeDef *TxHeader,uint16_t *Raw_MotorData, uint8_t MotorNum){
 
 
-	if(MotorNum == 1){
-		TxHeader->Identifier = 0x331;
-	}
-	else{
-		TxHeader->Identifier = 0x332;
-	}
+void LogCANBMS2(uint8_t *RxData, uint16_t *BMS_Data2){
 
-    uint8_t General_TxData[8] = {};
-
-
-    		General_TxData[0] = Raw_MotorData [0];     // Voltage HIGH byte
-    		General_TxData[1] = Raw_MotorData [1];     // Voltage LOW byte
-    		General_TxData[2] = Raw_MotorData [2];     // Temperature Controller
-    		General_TxData[3] = Raw_MotorData [3];     // Temperature Motor
-    		General_TxData[4] = Raw_MotorData [4];     // RPM LOW byte Motor
-    		General_TxData[5] = Raw_MotorData [5];     // RPM HIGH byte Motor
-		    General_TxData[6] = Raw_MotorData [6];     // PWM (duty cycle)
-		    General_TxData[7] = Raw_MotorData [7];     // Current Motor
-
-
-		         if (HAL_FDCAN_AddMessageToTxFifoQ(hfdcan, TxHeader, General_TxData) == HAL_OK){
-		        	 HAL_GPIO_TogglePin(GPIOE, GPIO_PIN_1); // Yellow LED
-		        	 HAL_Delay(1);
-
-
-		         }
-
-
-		         else{
-		        	 	 	 	HAL_FDCAN_DeInit(hfdcan);		// Disable CAN
-		        		        HAL_Delay(5);					// Waits 5 ms
-		        		        HAL_FDCAN_Init(hfdcan);		    // Enable CAN
-		        		        HAL_FDCAN_Start(hfdcan);		// Start CAN
-		         }
-
-
-
-
+	BMS_Data2[0] = RxData[0];
 }
 
 
@@ -236,33 +175,44 @@ void Differential_RPM(uint16_t *PWM_ref, float steering_percentage, float apps_p
 }
 
 
-void Diff_CAN_send (FDCAN_HandleTypeDef *hfdcan, FDCAN_TxHeaderTypeDef *TxHeader, uint8_t DIFF_LEVEL, float DIFF_GAIN, float apps_percentage, float steering_percentage, float speed){
+void General_CAN_send (uint32_t *ms_counter, FDCAN_HandleTypeDef *hfdcan, FDCAN_TxHeaderTypeDef *TxHeader, float DIFF_GAIN, float apps_percentage, float bse_percentage, float speed, int SD_key, int Mode_key, bool RTD){
 
 
-    uint8_t DIFF_TxData[8] = {};
 
 
-    DIFF_TxData[0] = DIFF_LEVEL;
-    DIFF_TxData[1] = (int)(DIFF_GAIN * 100);
-    DIFF_TxData[2] = (int)apps_percentage;
-    DIFF_TxData[3] = (int)steering_percentage;
-    DIFF_TxData[4] = (int)speed;
-    DIFF_TxData[5] = 0;
-    DIFF_TxData[6] = 0;
-    DIFF_TxData[7] = 0;
+
+    uint8_t General_TxData[8] = {};
 
 
-		         if (HAL_FDCAN_AddMessageToTxFifoQ(hfdcan, TxHeader, DIFF_TxData) == HAL_OK){
+    General_TxData[0] = 0;
+    General_TxData[1] = (int) (DIFF_GAIN * 100);
+    General_TxData[2] = (int) apps_percentage;
+    General_TxData[3] = (int) bse_percentage;
+    General_TxData[4] = (int) speed;
+    General_TxData[5] = (int) SD_key;
+    General_TxData[6] = (int) Mode_key;
+    General_TxData[7] = (int) RTD;
+
+	TxHeader->Identifier = 0x334;
+
+
+		         if (HAL_FDCAN_AddMessageToTxFifoQ(hfdcan, TxHeader, General_TxData) == HAL_OK){
 		        	 HAL_GPIO_TogglePin(GPIOE, GPIO_PIN_1); // Yellow LED
+
 		         }
 
 
 		         else{
+
 		        	 	 	 	HAL_FDCAN_DeInit(hfdcan);		// Disable CAN
 		        		        HAL_Delay(5);					// Waits 5 ms
 		        		        HAL_FDCAN_Init(hfdcan);		    // Enable CAN
 		        		        HAL_FDCAN_Start(hfdcan);		// Start CAN
+
 		         }
+
+
+
 
 
 }
@@ -271,14 +221,208 @@ void Diff_CAN_send (FDCAN_HandleTypeDef *hfdcan, FDCAN_TxHeaderTypeDef *TxHeader
 
 // Function to extract car speed from Motors RPMs
  float speed_kmh(uint16_t motor_rpm1, uint16_t motor_rpm2) {
-    float wheel_rpm1 = motor_rpm1 / GEAR_RATIO;
-    float vL = wheel_rpm1 * (float)M_PI * WHEEL_DIAMETER * 0.06f;
-    float wheel_rpm2 = motor_rpm2 / GEAR_RATIO;
-    float vR = wheel_rpm2 * (float)M_PI * WHEEL_DIAMETER * 0.06f;
+	 float vL;
+	 float vR;
+	 float wheel_rpm1;
+	 float wheel_rpm2;
+     wheel_rpm1 = motor_rpm1 / GEAR_RATIO;
+     vL = wheel_rpm1 * (float)M_PI * WHEEL_DIAMETER * 0.06f;
+     wheel_rpm2 = motor_rpm2 / GEAR_RATIO;
+     vR = wheel_rpm2 * (float)M_PI * WHEEL_DIAMETER * 0.06f;
 
     return 0.5f * (vL + vR);
 }
 
+ int max(int a, int b) {
+	 return (a > b) ? a : b;
+ }
+
+void Temp_maintain(uint32_t *ms_counter, uint32_t *last_temp_check,  uint8_t Temp_inv1, uint8_t Temp_inv2, uint8_t Temp_motor1, uint8_t Temp_motor2, int speed,uint8_t *temp_max_sys)
+{
+
+	if ((ms_counter - last_temp_check) >= 3000)  {		 //RUN EVERY 3 seconds and check temp control
+
+
+    uint8_t Temp_sys_1 = max(Temp_inv1, Temp_motor1);
+    uint8_t Temp_sys_2 = max(Temp_inv2, Temp_motor2);
+
+     *temp_max_sys = max(Temp_sys_1, Temp_sys_2);
+
+
+
+
+    /* ---------------- Sys 1 ---------------- */
+
+	static uint8_t pump1_state = 0;
+
+	    if ((Temp_sys_1 >= PUMP_ON_TEMP) || (speed > 0)){
+	    	pump1_state = 1;
+	    }
+
+	    if (speed == 0) {
+
+	     if (Temp_sys_1 <= PUMP_OFF_TEMP)
+	     {
+
+	    	pump1_state = 0;
+	     }
+
+	     else {
+	    	 pump1_state = 1;
+	     }
+
+	    }
+
+	    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_7, pump1_state ? GPIO_PIN_RESET : GPIO_PIN_SET);
+
+
+
+	 static uint8_t pump2_state = 0;
+
+		  if ((Temp_sys_2 >= PUMP_ON_TEMP) || (speed > 0)){
+		    	pump2_state = 1;
+		  }
+
+		  if (speed == 0) {
+
+		   if (Temp_sys_2 <= PUMP_OFF_TEMP)
+		   {
+
+		     pump2_state = 0;
+		   }
+
+		   else {
+		     pump2_state = 1;
+		   }
+
+		  }
+
+		 HAL_GPIO_WritePin(GPIOD, GPIO_PIN_5, pump2_state ? GPIO_PIN_RESET : GPIO_PIN_SET);
+
+
+
+
+    // Controle da ventoinha com histerese
+    static uint8_t fan1_state = 0;
+
+    if (Temp_sys_1 >= FAN_ON_TEMP)
+        fan1_state = 1;
+    else if (Temp_sys_1 <= FAN_OFF_TEMP)
+        fan1_state = 0;
+
+    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, fan1_state ? GPIO_PIN_RESET : GPIO_PIN_SET);
+
+    /* ---------------- Sys 2 ---------------- */
+
+    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_5, GPIO_PIN_SET);
+
+    static uint8_t fan2_state = 0;
+
+    if (Temp_sys_2 >= FAN_ON_TEMP)
+        fan2_state = 1;
+    else if (Temp_sys_2 <= FAN_OFF_TEMP)
+        fan2_state = 0;
+
+    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_4, fan2_state ? GPIO_PIN_RESET : GPIO_PIN_SET);
+
+	  last_temp_check = ms_counter;
+
+}
+}
+
+float interpolate(float x, float x0, float y0, float x1, float y1) {
+    if (x <= x0) return y0;
+    if (x >= x1) return y1;
+    return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+}
+
+
+
+
+
+float calmdown_krl(bool endurance_mode, float temp_motor_inverter, float temp_battery,
+        float current_soc_percent, float min_cell_voltage){
+
+
+    // --- 1. DERATING TÉRMICO DO MOTOR / INVERSOR (Limite crítico: 55°C) ---
+    float thermal_limit_motor = 1.0f;
+
+    if (temp_motor_inverter > 45.0f) {
+        // Inicia o corte preventivo aos 45°C e chega a 60% de potência ao atingir o limite crítico de 55°C
+        if (temp_motor_inverter <= 55.0f) {
+            thermal_limit_motor = interpolate(temp_motor_inverter, 45.0f, 1.0f, 55.0f, 0.60f);
+        } else {
+            thermal_limit_motor = 0.60f; // Teto de segurança se passar dos 55°C
+        }
+    }
+
+    // --- 2. DERATING TÉRMICO DA BATERIA (Limite crítico: 50°C) ---
+    float thermal_limit_battery = 1.0f;
+
+    if (temp_battery > 40.0f) {
+        // Inicia o corte preventivo aos 40°C e chega a 60% de potência ao atingir o limite crítico de 50°C
+        if (temp_battery <= 50.0f) {
+            thermal_limit_battery = interpolate(temp_battery, 40.0f, 1.0f, 50.0f, 0.60f);
+        } else {
+            thermal_limit_battery = 0.60f; // Teto de segurança se passar dos 55°C
+        }
+    }
+
+    // Pega o limite térmico mais restritivo entre o motor/inversor e a bateria
+    float thermal_limit = (thermal_limit_motor < thermal_limit_battery) ? thermal_limit_motor : thermal_limit_battery;
+
+    // --- 3. LIMITAÇÃO DE BATERIA (Específica para o Enduro: SoC e Tensão) ---
+    float battery_energy_limit = 1.0f;
+    float soc_limit = 1.0f;
+
+
+    if (endurance_mode) {
+        // A. Limite baseado no SoC
+        if (current_soc_percent > 60.0f) {
+            soc_limit = 1.0f;
+        } else if (current_soc_percent > 40.0f) {
+            soc_limit = interpolate(current_soc_percent, 40.0f, 0.85f, 60.0f, 1.0f);
+        } else if (current_soc_percent > 25.0f) {
+            soc_limit = interpolate(current_soc_percent, 25.0f, 0.70f, 40.0f, 0.85f);
+        } else {
+            soc_limit = 0.60f; // Bateria criticamente baixa
+        }
+
+    }
+
+    else{
+        // A. Limite baseado no SoC
+        if (current_soc_percent > 30.0f) {
+            soc_limit = 1.0f;
+        } else if (current_soc_percent > 15.0f) {
+            soc_limit = interpolate(current_soc_percent, 25.0f, 0.85f, 40.0f, 1.0f);
+        } else if (current_soc_percent > 10.0f) {
+            soc_limit = interpolate(current_soc_percent, 15.0f, 0.70f, 25.0f, 0.85f);
+        } else {
+            soc_limit = 0.60f; // Bateria criticamente baixa
+        }
+    }
+
+
+        // B. Limite baseado no Sag de Tensão por Célula
+        float voltage_limit = 1.0f;
+        float voltage_threshold_low = 3.4f;
+        float voltage_threshold_crit = 3.2f;
+
+        if (min_cell_voltage < voltage_threshold_low) {
+            if (min_cell_voltage > voltage_threshold_crit) {
+                voltage_limit = interpolate(min_cell_voltage, voltage_threshold_crit, 0.5f, voltage_threshold_low, 1.0f);
+            } else {
+                voltage_limit = 0.5f;
+            }
+        }
+
+        battery_energy_limit = (soc_limit < voltage_limit) ? soc_limit : voltage_limit;
+
+
+    // Retorna o fator multiplicador final mais restritivo (entre térmico e energia)
+    return thermal_limit * battery_energy_limit;
+}
 
 
 

@@ -72,12 +72,12 @@
 
 /*===================== SET SENSORS RANGE ======================*/
 
-#define APPS1_MAX    3400
-#define APPS1_MIN    450
-#define APPS2_MAX    3400
-#define APPS2_MIN    450
+#define APPS1_MAX    3275
+#define APPS1_MIN    1930
+#define APPS2_MAX    475
+#define APPS2_MIN    2120
 #define BSE_MAX      3450
-#define BSE_MIN      450
+#define BSE_MIN      1200
 #define STEERING_MIN 1350
 #define STEERING_MAX 3100
 
@@ -86,12 +86,7 @@
 FDCAN_TxHeaderTypeDef TxHeader;
 FDCAN_RxHeaderTypeDef RxHeader;
 
-FDCAN_TxHeaderTypeDef TxHeaderGeneral;
-FDCAN_TxHeaderTypeDef TxHeaderDIFF;
-
-uint8_t TxData[8] = {0xAB, 0xCD, 0xEF, 0, 0, 0, 0, 0};
 uint8_t RxData[8];
-uint8_t RxData2[8] = {11, 22, 33,44, 55, 66, 77,88};
 
 
 HAL_StatusTypeDef txStatus; // define this somewhere globally or static
@@ -101,8 +96,9 @@ HAL_StatusTypeDef txStatus; // define this somewhere globally or static
 uint16_t Motor1_Data[8]={};		// Save Logged Motor 1 Data
 uint16_t Motor2_Data[8]={};		// Save Logged Motor 2 Data
 
-uint16_t Raw_MotorData1[8]={};
-uint16_t Raw_MotorData2[8]={};
+uint16_t BMSData[8]={};		// Save Logged Motor 1 Data
+uint16_t BMSData2[8]={};		// Save Logged Motor 2 Data
+
 
 
 /*===================== SENSORS VARIABLES ======================*/
@@ -138,13 +134,21 @@ uint32_t apps_implausibility_time = 0;
 // Bppc implausibility
 uint8_t is_bppc_implausible = 0;
 
-//Bools Out of range
+//Bools Implausibility
 bool apps1_out_of_range     = false;
 bool apps2_out_of_range     = false;
 bool bse_out_of_range       = false;
 bool steering_out_of_range  = false;
 bool PlausibilityBrakePedal = false;
 bool ImplausibilityAPPS     = false;
+bool RTD                    = false;
+
+
+
+//Keys
+
+int SD_key   = 0;  //0 = loggind SD / 1 = Not loggind SD
+int Mode_key = 0;  //0 = normal mode / 1 = edurance mode
 
 
 /*===================== DIFF VARIABLES ======================*/
@@ -154,10 +158,7 @@ uint16_t PWM_output[2];    // [0] = left, [1] = right
 
 //DIFF variables
 int speed               = 0;
-int max_level_diff      = 0;
-int DIFF_LEVEL          = 0;
 float DIFF_MAX          = 0;
-uint32_t lastDIFFcheck  = 0;
 
 
 /*===================== FLAGS (and aux) ======================*/
@@ -168,146 +169,200 @@ int flag_send_msg     = 0;
 int flag_filter	      = 0;
 uint8_t ISR_CAN_FLAG  = 0; 		// 1: Msg Received, 0: Msg Sent
 
-volatile uint8_t can_ready_to_send = 0;
-volatile uint8_t motor1_received   = 0;
-volatile uint8_t motor2_received   = 0;
+volatile uint8_t motors_received        = 0;
+volatile uint8_t motor1_received        = 0;
+volatile uint8_t motor2_received        = 0;
+volatile uint32_t motor_last_rx         = 0;
+ uint32_t last_temp_check       = 0;
+ uint32_t last_generalCAN_send  = 0;
+ uint32_t last_SB_toggle  = 0;
+
+
+uint8_t temp_max_sys = 0;
+
 
 uint32_t ms_counter;
 
-
-
+int contatorcounter = 600;
 /*===================== BOOLS, FUNCTIONS AND HANDLERS ======================*/
 
 bool StartButton_pressed() {
 
-    if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_8) == GPIO_PIN_SET){
+    if (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_8) == GPIO_PIN_RESET){
+
     	return true;
+
+    	   HAL_Delay(800);
+
     }
     else{
     	return false;
     }
 }
+
+
+bool Is_contator_closed_RTDS() {
+
+    if (HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_14) == GPIO_PIN_RESET){
+
+    	return true;
+    }
+
+    else{
+
+    	return false;
+    }
+}
+
+
 
 bool Is_contator_closed() {
 
     if (HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_14) == GPIO_PIN_RESET){
-    	return true;
+
+    	contatorcounter = 200;
+
     }
+
     else{
-    	return false;
+
+    	contatorcounter--;
     }
-}
-
-
-bool ReadytoDrive(){
-
-	bse             = ReadSensors(&hadc2, 10);
-	bse_percentage  = MapSensor2Percentage(bse, BSE_MIN, BSE_MAX);
-    bool botao      = StartButton_pressed();
-    bool contator   = Is_contator_closed();
-
-	Brake_light(bse_percentage);
 
 
 
-	if ((bse_percentage >= 10) && (botao == true) && (contator == true)){
-        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, 1); 	// Green LED
+	if (contatorcounter > 10){
 
-		return true;
+    	return true;
+
 	}
 
 	else{
-	     HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_14);	// Toggle Red LED
 
-		return false;
+    	return false;
+	}
+
+
+}
+
+
+void ReadytoDrive(){
+
+
+
+	if ((bse_percentage >= 10) && (apps1_percentage == 0) && (Is_contator_closed_RTDS())){
+
+		if ((ms_counter -  last_SB_toggle) > 500){
+	      HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_10); 	// SB Light
+	      last_SB_toggle = ms_counter;
+		}
+
+
+
+		if (StartButton_pressed()){
+
+     	HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14, 0);	// Red LED Off
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, 1); 	// Green LED
+		 HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10,1);   // SB Light
+
+
+         RTD = true;
+
+         // Run RTDS (Buzzer)
+           HAL_GPIO_WritePin(GPIOE, GPIO_PIN_15,1);
+       	   HAL_Delay(200);
+           HAL_GPIO_WritePin(GPIOE, GPIO_PIN_15,0);
+       	   HAL_Delay(500);
+
+
+	}
+	}
+	else{
+		 HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14, 1);	// Red LED On
+		 HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10,0);   // SB Light
+
+	     RTD = false;
 	}
 }
+
+
 
 
 void ShutdownProtocol(){
 
-	if ((!Is_contator_closed())  ||   ((bse_percentage > 10.0) && StartButton_pressed()))  { // check if HV was turned off / car manually turned off
-     __disable_irq();         // turn off interrupitions
+	if (!(Is_contator_closed()) || ((bse_percentage > 10.0) && StartButton_pressed()))  { // check if HV was turned off / car manually turned off
+	__disable_irq();         // turn off interrupitions
 	 NVIC_SystemReset();      // calls reset
 
    }
 }
 
 
+
 void SET_DIFF_MAX(){
-	if ((ms_counter - lastDIFFcheck) >= 150){
-
-	if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_5) == GPIO_PIN_RESET){
-		DIFF_LEVEL = DIFF_LEVEL + 1;
-	}
-	if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET){
-		DIFF_LEVEL = DIFF_LEVEL - 1;
-	}
-		if (DIFF_LEVEL > 5) DIFF_LEVEL = 5;
-		if (DIFF_LEVEL < 0) DIFF_LEVEL = 0;
-
-		// max differential gain limited by speed
-		speed = speed_kmh(Motor1_Data[4], Motor2_Data[4]);
 
 
-		if      (speed > 90)  max_level_diff = 0;
-		else if (speed > 75)  max_level_diff = 1;
-		else if (speed > 60)  max_level_diff = 2;
-		else if (speed > 45)  max_level_diff = 3;
-		else if (speed > 20)  max_level_diff = 4;
-		else                  max_level_diff = 5;
-
-
-		 if (DIFF_LEVEL > max_level_diff) DIFF_LEVEL = max_level_diff;
-
-
-		switch(DIFF_LEVEL){
-
-		case 0:
-			DIFF_MAX = 0;    //0% diff
-			break;
-
-		case 1:
-			DIFF_MAX = 0.05; //5% diff
-			break;
-
-		case 2:
-			DIFF_MAX = 0.10; //10% diff
-			break;
-
-		case 3:
-			DIFF_MAX = 0.14; //14% diff
-			break;
-
-		case 4:
-			DIFF_MAX = 0.16; //16% diff
-			break;
-
-
-		case 5:
-			DIFF_MAX = 0.21; //21% diff
-			break;
-		}
-
-
-
-		lastDIFFcheck = ms_counter;
+	    if (speed <= 20.0f) {
+	        DIFF_MAX = 0.21f; // 21% até 20 km/h
+	    } else if (speed <= 40.0f) {
+	        DIFF_MAX = interpolate(speed, 20.0f, 0.21f, 40.0f, 0.16f); // 21% -> 16%
+	    } else if (speed <= 60.0f) {
+	        DIFF_MAX = interpolate(speed, 40.0f, 0.16f, 60.0f, 0.10f); // 16% -> 10%
+	    } else if (speed <= 75.0f) {
+	        DIFF_MAX = interpolate(speed, 60.0f, 0.10f, 75.0f, 0.04f); // 10% -> 4%
+	    } else if (speed <= 80.0f) {
+	        DIFF_MAX = interpolate(speed, 75.0f, 0.04f, 80.0f, 0.00f); // 4% -> 0%
+	    } else {
+	        DIFF_MAX = 0.0f;  // Acima de 80 km/h travado
+	    }
 
 }
+
+
+
+void Check_painel_keys(){
+
+	if (HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_14) == GPIO_PIN_RESET){
+		Mode_key = 0;
+	}
+
+	else {
+		Mode_key = 1;
+	}
+
+	if (HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_15) == GPIO_PIN_RESET){
+		SD_key = 0;
+	}
+
+	else{
+		SD_key = 1;
+	}
+}
+
+
+void MotorState(){
+
+	if ((ms_counter - motor_last_rx) >= 500){
+
+     	  HAL_GPIO_WritePin(GPIOE, GPIO_PIN_9,GPIO_PIN_RESET);
+	}
+
+	else{
+
+	   	  HAL_GPIO_WritePin(GPIOE, GPIO_PIN_9,GPIO_PIN_SET);  //turn green led motor
+	}
 }
 
 //TaskHandle_t ControlTaskHandle;
-
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 void PeriphCommonClock_Config(void);
 static void MPU_Config(void);
-void MX_FREERTOS_Init(void);
 static void MX_NVIC_Init(void);
 /* USER CODE BEGIN PFP */
-void ControlTask(void *argument);
+//void ControlTask(void *argument);
 
 
 
@@ -336,28 +391,40 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
     // Saves Corresponding message [From motor 1 or 2]
     if(RxHeader.Identifier == CONTROLLER_RX_ID){
     	 motor1_received = 1;
-      LogCANMotor(RxData, Motor1_Data, Raw_MotorData1);
+      LogCANMotor(RxData, Motor1_Data);
       HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_0);	// Toggle Green LED
     }
 
     if(RxHeader.Identifier == CONTROLLER_RX_ID_2){
-    	 motor2_received = 1;
-      LogCANMotor(RxData, Motor2_Data, Raw_MotorData2);
+   	 motor2_received = 1;
+   	  LogCANMotor(RxData, Motor2_Data);
       HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_14); 	// Red LED
 
     }
 
+    /*if(RxHeader.Identifier == BMS_DATA_1_ID){
+   	  LogCANBMS(RxData, BMSData);
+
+    }
+
+    if(RxHeader.Identifier == BMS_DATA_2_ID){
+   	  LogCANBMS2(RxData, BMSData2);
+
+    }
+
+*/
     // Turns on the Interrupt again
     HAL_FDCAN_ActivateNotification(hfdcan, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0);
 
-    if (motor1_received && motor2_received){
-        motor1_received = 0;
-        motor2_received = 0;
-        can_ready_to_send = 1;
 
-//    	        vTaskNotifyGiveFromISR(CanTaskHandle, &xHigherPriorityTaskWoken);
-//	    vTaskNotifyGiveFromISR(ControlTaskHandle, &xHigherPriorityTaskWoken);
-//	    portYIELD_FROM_ISR( xHigherPriorityTaskWoken );
+
+  if (motor1_received && motor2_received){
+  motor1_received = 0;
+  motor2_received = 0;
+  motors_received = 1;
+
+        motor_last_rx = ms_counter;
+
     }
 
   }
@@ -419,40 +486,30 @@ int main(void)
   /* USER CODE BEGIN 2 */
   HAL_TIM_Base_Start_IT(&htim2);
 
-  // IDLE until Ready to Drive [HV On + Start Button + Brake]
-  while(!ReadytoDrive()){
-  HAL_Delay(100);
-  }
+
+	HAL_Delay(1000);
 
 
 
-  // Run RTDS (Buzzer)
-    HAL_GPIO_WritePin(GPIOE, GPIO_PIN_15,1);
-	HAL_Delay(200);
-    HAL_GPIO_WritePin(GPIOE, GPIO_PIN_15,0);
+
+
+
 
 
 
   // CAN Setup
-  CAN_Motor_Setup(&TxHeader);
-  CAN_General_Setup (&TxHeaderGeneral);
-  CAN_DIff_Setup (&TxHeaderDIFF);
+  CAN_Setup(&TxHeader);
 
-  if(HAL_FDCAN_Start(&hfdcan1) != HAL_OK)
-  {
-      HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14,1);
-      flag_start_can =1;
-  }
+
 
   if(HAL_FDCAN_Start(&hfdcan2) != HAL_OK)
   {
-      HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14,1);
       flag_start_can =1;
   }
 
 
   // Start CAN Rx Interrupt
-  if(HAL_FDCAN_ActivateNotification(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0) != HAL_OK)
+  if(HAL_FDCAN_ActivateNotification(&hfdcan2, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0) != HAL_OK)
   {
       HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14,1);
       flag_interrupt =1;
@@ -468,10 +525,10 @@ int main(void)
   /* USER CODE END 2 */
 
   /* Call init function for freertos objects (in cmsis_os2.c) */
- // MX_FREERTOS_Init();
+  //MX_FREERTOS_Init();
 
   /* Start scheduler */
- // osKernelStart();
+  //osKernelStart();
 
   /* We should never get here as control is now taken by the scheduler */
 
@@ -481,52 +538,76 @@ int main(void)
   while (1)
   {
 
-	  ShutdownProtocol();              //Protocol that reset VCU and shutdown the system
+	  if (!RTD) {ReadytoDrive();}
+	  if (RTD)  {ShutdownProtocol();}              //Protocol that reset VCU and shutdown the system
 
 	  apps1    = ReadSensors(&hadc1, 15);
 	  bse      = ReadSensors(&hadc2, 10);
 	  apps2    = ReadSensors(&hadc3, 0);
 	  steering = ReadSensors(&hadc3, 6);
 
-		 apps1_percentage    = MapSensor2Percentage(apps1, APPS1_MIN, APPS1_MAX);
-         apps2_percentage    = MapSensor2Percentage(apps2, APPS2_MIN, APPS2_MAX);
-		 bse_percentage      = MapSensor2Percentage(bse, BSE_MIN, BSE_MAX);
-		 steering_percentage = MapSensor2Percentage(steering, STEERING_MIN, STEERING_MAX);
+		apps1_percentage    = MapSensor2Percentage(apps1, APPS1_MIN, APPS1_MAX);
+        apps2_percentage    = MapSensor2Percentage(apps2, APPS2_MIN, APPS2_MAX);
+		bse_percentage      = MapSensor2Percentage(bse, BSE_MIN, BSE_MAX);
+		steering_percentage = MapSensor2Percentage(steering, STEERING_MIN, STEERING_MAX);
 
-		 apps1_out_of_range    = CheckOutOfRange(apps1, APPS1_MIN, APPS1_MAX, &is_out_of_range_1, &out_of_range_time_1, &ms_counter);
-	     apps2_out_of_range    = CheckOutOfRange(apps2, APPS2_MIN, APPS2_MAX, &is_out_of_range_2, &out_of_range_time_2, &ms_counter);
-	     bse_out_of_range      = CheckOutOfRange(bse, BSE_MIN, BSE_MAX, &is_out_of_range_3, &out_of_range_time_3, &ms_counter);
-	   	 steering_out_of_range = CheckOutOfRange(steering, STEERING_MIN, STEERING_MAX, &is_out_of_range_4, &out_of_range_time_4, &ms_counter);
+		 //apps1_out_of_range    = CheckOutOfRange(apps1, APPS1_MIN, APPS1_MAX, &is_out_of_range_1, &out_of_range_time_1, &ms_counter);
+	     //apps2_out_of_range    = CheckOutOfRange(apps2, APPS2_MIN, APPS2_MAX, &is_out_of_range_2, &out_of_range_time_2, &ms_counter);
+	     //bse_out_of_range      = CheckOutOfRange(bse, BSE_MIN, BSE_MAX, &is_out_of_range_3, &out_of_range_time_3, &ms_counter);
+	   	 //steering_out_of_range = CheckOutOfRange(steering, STEERING_MIN, STEERING_MAX, &is_out_of_range_4, &out_of_range_time_4, &ms_counter);
 
-		 PlausibilityBrakePedal = CheckPlausibilityBrakePedal(apps1_percentage, apps2_percentage, bse_percentage, &is_bppc_implausible);
-		 ImplausibilityAPPS     = CheckImplausibilityAPPS(apps1_percentage, apps2_percentage, &is_apps_implausible, &apps_implausibility_time, &ms_counter);
+		 //PlausibilityBrakePedal = CheckPlausibilityBrakePedal(apps1_percentage, apps2_percentage, bse_percentage, &is_bppc_implausible);
+		 //ImplausibilityAPPS     = CheckImplausibilityAPPS(apps1_percentage, apps2_percentage, &is_apps_implausible, &apps_implausibility_time, &ms_counter);
 
- 	  	 Fault_Handler (apps1_out_of_range, apps2_out_of_range, bse_out_of_range, ImplausibilityAPPS, PlausibilityBrakePedal, &apps1_percentage);   //Turn on fault led and Cut engine throttle
+
+ 	  	//Fault_Handler (apps1_out_of_range, apps2_out_of_range, bse_out_of_range, ImplausibilityAPPS, PlausibilityBrakePedal, &apps1_percentage);   //Turn on fault led and Cut engine throttle
 
 		 Brake_light(bse_percentage);
 
-		// MOTOR CONTROL
-		if (can_ready_to_send){                                   	  // Send CAN message  (Only Sends a message if the Motor sends it first)
+		//if ((ms_counter - last_generalCAN_send) > 500)  {		 //RUN EVERY 0,5 seconds and send aux info to TCU
+
+
+	     //Check_painel_keys();
+
+
+		// General_CAN_send (&ms_counter, &hfdcan2, &TxHeader, DIFF_MAX, apps1_percentage, bse_percentage, speed, SD_key, Mode_key, RTD);
+
+
+
+        // last_generalCAN_send = ms_counter;
+
+
+	//	}
+
+
+
+
+	if (RTD){    // when the car is RTD and VCU recieve from 2 motors
+
+
+	//Temp_maintain (&ms_counter, &last_temp_check, Motor1_Data[2], Motor2_Data[2], Motor1_Data[3], Motor2_Data[3], speed, &temp_max_sys);
+
+   // apps1_percentage = apps1_percentage * calmdown_krl(Mode_key, temp_max_sys, BMSData2[0],BMSData[0],BMSData[1]);
 
 	  //Differential functions
-	  SET_DIFF_MAX();
+	  //SET_DIFF_MAX(DIFF_MAX, speed);
+
+	  //if (apps1_percentage > 30){apps1_percentage = 30;}
 	  Differential_RPM(PWM_output, steering_percentage, apps1_percentage, DIFF_MAX);
 
-	  //Send control signals to motors
-	  Send_to_Controller(&hfdcan1, &TxHeader, PWM_output[0], 1);   // Left Motor
-	  Send_to_Controller(&hfdcan1, &TxHeader, PWM_output[1], 2);   // Right Motor
+	  //Motor commands
+	  Send_to_Controller(&hfdcan2, &TxHeader, PWM_output[0], 1);   // Left Motor
+	  Send_to_Controller(&hfdcan2, &TxHeader, PWM_output[1], 2);   // Right Motor
 
-	  //Send CAN packages for TCU
-      General_CAN_send (&hfdcan2,&TxHeaderGeneral,Raw_MotorData1,1);
-      General_CAN_send (&hfdcan2,&TxHeaderGeneral,Raw_MotorData2,2);
-	  Diff_CAN_send (&hfdcan2, &TxHeaderDIFF, DIFF_LEVEL, DIFF_MAX, apps1_percentage, steering_percentage, speed);
 
-	  //reset interruption flag
-	  can_ready_to_send = 0;
 
-				}
 
-	  HAL_Delay(5);               // main loop delay (needs to be low)
+//  }
+
+	}
+
+	  HAL_Delay(5);               // main loop delay (needs to be 0 or super low)
+
 
   }
     /* USER CODE END WHILE */
@@ -627,7 +708,7 @@ static void MX_NVIC_Init(void)
 /* USER CODE BEGIN 4 */
 
 // Only Sends a msg if the Motor sends it first
-void ControlTask(void *argument){
+//void ControlTask(void *argument){
 //	uint16_t DcPwm[2];		// Control Signal (PWM's DutyCycle)
 //	uint16_t RPM_ref[2];	// Desired Speed in each motor [RPM]
 //	uint16_t RPM_c[2];		// Current speed in each motor [RPM]
@@ -637,9 +718,9 @@ void ControlTask(void *argument){
 //	 xHigherPriorityTaskWoken = pdFALSE;
 //	portYIELD_FROM_ISR( xHigherPriorityTaskWoken );				// Safe Context Switch
 
-	while(1)
-	{
-        HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_0);  // Or some LED
+//	while(1)
+	//{
+      //  HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_0);  // Or some LED
 
 		// Waits for messages from both motors to be received
 //	    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -667,10 +748,10 @@ void ControlTask(void *argument){
 //		Send_to_Controller(&hfdcan1, &TxHeader, DcPwm[0], 1);		// Sends Control Signal to Motor 1
 //		osDelay(1);													// Waits 1 ms (for CAN to adjust)
 //		Send_to_Controller(&hfdcan1, &TxHeader, DcPwm[1], 2);		// Sends Control Signal to Motor 2
-		osDelay(100);
-	}
+		//osDelay(100);
+//	}
 
-}
+//}
 
 
 /* USER CODE END 4 */
